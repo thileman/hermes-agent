@@ -352,6 +352,26 @@ describe('list session-scroll restore', () => {
     expect(switchedViewport.scrollTop).toBe(SCROLL_H - CLIENT_H)
   })
 
+  it('keeps the same populated chat visible when its warm pane becomes visible again', async () => {
+    const messages = sessionMessages('warm', 3)
+    const pane = (visible: boolean) => (
+      <div data-chat-surface="">
+        <PaneVisibleContext.Provider value={visible}>
+          <PaneLifecycleContext.Provider value={visible ? 'visible' : 'hot-hidden'}>
+            <ScrollHarness messages={messages} sessionKey="warm" />
+          </PaneLifecycleContext.Provider>
+        </PaneVisibleContext.Provider>
+      </div>
+    )
+    const { container, rerender } = render(pane(true))
+    await settleScroll(10)
+    rerender(pane(false))
+    rerender(pane(true))
+    expect(container.querySelector('[data-chat-surface]')?.hasAttribute(SESSION_SWITCHING_ATTRIBUTE)).toBe(false)
+    await settleScroll(10)
+    expect(viewportEl(container).scrollTop).toBe(SCROLL_H - CLIENT_H)
+  })
+
   it('clears the switch mask promptly when the incoming chat is already streaming', async () => {
     // A running bottom target never reports a stable height: streamed tokens
     // grow scrollHeight every frame, so the restore's 16-frame cap used to hold
