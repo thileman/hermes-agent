@@ -44,10 +44,9 @@ export function useSubagentSnapshot(sessionId: string | null, poll = true) {
         if (
           !cancelled &&
           owner === JSON.stringify(knownOwnerForSession(sessionId)) &&
-          before === $subagentsBySession.get()[sessionId] &&
           Array.isArray(snapshot.subagents)
         ) {
-          reconcileSubagentSnapshot(sessionId, snapshot.subagents, snapshot.delegations ?? [])
+          reconcileSubagentSnapshot(sessionId, snapshot.subagents, snapshot.delegations ?? [], { before })
         }
 
         failures = 0
