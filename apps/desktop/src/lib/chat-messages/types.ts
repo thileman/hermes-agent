@@ -76,6 +76,9 @@ export type ChatMessage = {
   /** Result body only; the system text remains the compact completion label. */
   asyncResult?: string
   asyncResultKind?: 'process'
+  /** Retain automation turn boundaries in state, never paint their envelopes. */
+  automationNotice?: boolean
+  afterAutomation?: boolean
   /** A plugin's card (`ctx.post_card`): the directive its Desktop half renders. */
   pluginCard?: PluginCard
   timestamp?: number

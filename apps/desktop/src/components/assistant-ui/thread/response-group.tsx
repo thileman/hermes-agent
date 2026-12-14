@@ -283,6 +283,12 @@ export function responseTurnWorkFoldSignature(
       continue
     }
 
+    // An invisible wake still starts a new stretch. Do not fold the answer
+    // preceding it into the next turn's tool work.
+    if (message.metadata?.custom?.afterAutomation) {
+      stretches.push({ rows: [], start: message })
+    }
+
     // Live, nothing folds: every thought and tool call stays its own row.
     if (id === tail || message.status?.type === 'running') {
       return ''
