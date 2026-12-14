@@ -48,8 +48,8 @@ export class MessageRenderBoundary extends Component<Props, { error: Error | nul
     // The resetKey path below only recovers on a STRUCTURAL change, but this
     // race also fires mid-turn while ids/roles/count are stable: without a
     // self-retry the boundary renders null for the rest of the turn (or
-    // until an unrelated message add/remove). Retry on a timer, not rAF —
-    // a parked renderer never fires frames, and a timer always runs.
+    // until an unrelated message add/remove). Keep a bounded timer fallback
+    // for a store that has not settled yet, including in parked windows.
     if (!isTransientLookupError(error) || this.transientRetries >= MAX_TRANSIENT_RETRIES) {
       return
     }
@@ -59,6 +59,12 @@ export class MessageRenderBoundary extends Component<Props, { error: Error | nul
     }
 
     this.transientRetries += 1
+    // The history replacement may already have committed. Retry once during
+    // commit so a resolved keyed lookup need not paint an empty turn first.
+    if (this.transientRetries === 1 && error.message.includes(': Key "')) {
+      this.setState({ error: null })
+      return
+    }
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = null
       this.setState({ error: null })

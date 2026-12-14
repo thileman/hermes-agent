@@ -227,6 +227,31 @@ describe('MessageRenderBoundary', () => {
     spy.mockRestore()
   })
 
+  it('recovers a settled keyed history lookup before the next timer or paint', () => {
+    vi.useFakeTimers()
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let stale = true
+    class RetiringBoundary extends MessageRenderBoundary {
+      override componentDidCatch(error: Error) {
+        stale = false
+        super.componentDidCatch(error)
+      }
+    }
+    function HistoryRow() {
+      if (stale) {
+        throw new Error('useClientLookup: Key "history-synthetic-assistant-row-17" not found')
+      }
+      return <div>restored history</div>
+    }
+    render(
+      <RetiringBoundary resetKey="a">
+        <HistoryRow />
+      </RetiringBoundary>
+    )
+    expect(screen.queryByText('restored history')).toBeTruthy()
+    spy.mockRestore()
+  })
+
   it('retries the keyed useClientLookup Key-not-found race and recovers', () => {
     // After the Unstable_MessageById switch the store reports the same
     // transient snapshot race with the key wording instead of the index one.
