@@ -1196,6 +1196,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
   // review threads flagged). Both legs write stateFromMetrics(el).
   const scrollStorageKey = useThreadScrollStorageKey(sessionKey, scrollProfile)
   const restoredStorageKeyRef = useRef(scrollStorageKey)
+  const hiddenOwnerRef = useRef<{ key: string; storage: string } | null>(null)
 
   const liveScrollStateRef = useRef<ThreadScrollState>(THREAD_SCROLL_BOTTOM)
   // Key the restore loop has already applied to the current transcript — the
@@ -1269,6 +1270,13 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
     // layout, and re-arm the normal restore loop when the pane is revealed.
     // The outgoing visible effect's cleanup has already saved its position.
     if (!paneVisible) {
+      hiddenOwnerRef.current =
+        hasGroups &&
+        sessionKey &&
+        settleKeyRef.current === sessionKey &&
+        restoredStorageKeyRef.current === scrollStorageKey
+          ? { key: sessionKey, storage: scrollStorageKey }
+          : null
       loadSettledRef.current = false
       restoredContentKeyRef.current = null
       restoreFromBottomRef.current = null
@@ -1278,6 +1286,10 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
 
     // Cleanup belongs to the subscription owner, not the newly active globals.
     const storageKey = scrollStorageKey
+    const hiddenOwner = hiddenOwnerRef.current
+    hiddenOwnerRef.current = null
+    const warmReveal =
+      hiddenOwner !== null && hiddenOwner.key === sessionKey && hiddenOwner.storage === storageKey && hasGroups
     const sessionSwitched = settleKeyRef.current !== sessionKey || restoredStorageKeyRef.current !== storageKey
     restoredStorageKeyRef.current = storageKey
 
@@ -1363,7 +1375,9 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
     loadSettledRef.current = false
     // The rows are in and about to be glued to their target: theme CSS may
     // hide this phase (data-session-switching) so the jump never paints.
-    const releaseSwitching = holdSessionSwitching(el)
+    // A retained pane already has the right transcript. Restore its offset
+    // without blanking the visible chat as if a different session arrived.
+    const releaseSwitching = warmReveal ? () => {} : holdSessionSwitching(el)
 
     // An anchor captured for the OUTGOING transcript must not be applied to
     // this one — a switch owns the position outright. The empty→non-empty
