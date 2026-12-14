@@ -104,6 +104,9 @@ _WS_DISPATCH_QUEUE_MAX = 256
 # RPCs still retain arrival order, and no more than two expensive reads consume a connection.
 # ``session.account_usage`` waits on a provider's usage API (a plugin hook up to its deadline).
 _WS_CONCURRENT_READ_METHODS = frozenset({"session.context_breakdown", "session.transcript", "session.account_usage"})
+# Authority-only projections. Keep legacy handlers, resume, and general CLI commands serial.
+_WS_DESKTOP_READS = frozenset({"commands.catalog", "setup.status", "setup.runtime_check",
+                               "subagent.list", "session.info"})
 _WS_CONCURRENT_READ_LIMIT = 2
 # Reads admitted beyond the running ones; one more parks the reader (as the serial lane did).
 _WS_WAITING_READ_LIMIT = 8
@@ -522,6 +525,7 @@ class _WSDispatchLanes:
         self.control_dispatcher: asyncio.Task | None = None
         self.active_serial_req: tuple[Any, Any] | None = None
         self.active_control_req: tuple[Any, Any] | None = None
+        self.queued_at: dict[int, float] = {}
         self.concurrent_reads: set[asyncio.Task] = set()
         self.started_reads: set[asyncio.Task] = set()
         self.concurrent_read_slots = asyncio.Semaphore(_WS_CONCURRENT_READ_LIMIT)
@@ -573,6 +577,8 @@ class _WSDispatchLanes:
         # dispatch() may schedule long handlers on the pool; it returns None then and the worker
         # writes the response itself via transport.write (a separate thread, so that is the safe
         # path). Inline handlers return the response dict, written here from the loop.
+        started = time.monotonic()
+        queued = started - self.queued_at.pop(id(req), started)
         try:
             resp = await _dispatch_request(self.authority_connection, req, req_method, transport)
         # health: allow BLE001 -- dispatch boundary: logs the traceback (_log.exception) and answers -32603
@@ -582,6 +588,11 @@ class _WSDispatchLanes:
             await self.reply(self.error(-32603, "internal error", req_id), "send_failed_after_dispatch_crash",
                              "ws dispatch-crash reply send failed peer=%s id=%s method=%s", self.peer, req_id, req_method)
             return
+        finally:
+            elapsed = time.monotonic() - started
+            if queued + elapsed >= 2 and req_method in (*_WS_DESKTOP_READS, "session.resume", "cli.exec"):
+                _log.warning("ws slow rpc method=%s queue_ms=%.0f handler_ms=%.0f",
+                             req_method, queued * 1000, elapsed * 1000)
         if resp is not None:
             await self.reply(resp, "send_failed_after_response",
                              "ws response send failed peer=%s id=%s method=%s", self.peer, req_id, req_method)
@@ -686,11 +697,6 @@ class _WSDispatchLanes:
         while (req := await self._next_request()) is not self.stop:
             req_id = req.get("id") if isinstance(req, dict) else None
             req_method = req.get("method") if isinstance(req, dict) else None
-            if self._concurrent_read(req, req_method):
-                task = asyncio.create_task(self._dispatch_concurrent_read(req))
-                self.concurrent_reads.add(task)
-                task.add_done_callback(self._finish_concurrent_read)
-                continue
             if await self._hold_for_profile_start(req):
                 continue
             self.active_serial_req = (req_id, req_method)
@@ -734,10 +740,18 @@ class _WSDispatchLanes:
             # order among control verbs instead of spilling ahead onto the serial lane.
             await self.bounded_park(self.control_pending.put(req), "control_pending.put")
             return
-        if self._concurrent_read(req, method):
-            # A read past the waiting cap parks the reader, as the serial lane did; released
-            # when its task ends (a read cancelled before it ran releases it too).
-            await self.bounded_park(self.read_admission.acquire(), "read_admission.acquire")
+        # Classify at admission, not after waiting for the serial handler (#144701).
+        # Keep the per-profile startup fence and the existing running + waiting bounds.
+        authority = self.authority_connection
+        if method in (*_WS_DESKTOP_READS, "session.resume", "cli.exec"):
+            self.queued_at[id(req)] = time.monotonic()
+        if self._concurrent_read(req, method) or (authority is not None and method in _WS_DESKTOP_READS):
+            if authority is None or authority.awaits_profile_start(req, self.held) is None:
+                await self.bounded_park(self.read_admission.acquire(), "read_admission.acquire")
+                task = asyncio.create_task(self._dispatch_concurrent_read(req))
+                self.concurrent_reads.add(task)
+                task.add_done_callback(self._finish_concurrent_read)
+                return
         await self.bounded_park(self.pending.put(req), "pending.put")
 
     # -- waits -------------------------------------------------------------------------------------

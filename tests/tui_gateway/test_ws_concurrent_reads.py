@@ -174,3 +174,52 @@ async def test_a_slow_stored_read_never_holds_an_interrupt(rig, method):
         release.set()
     sock.inbound.put_nowait(None)
     await asyncio.wait_for(task, 30)
+
+
+@pytest.fixture
+def desktop_rig(rig, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    authority = SimpleNamespace(actor=SimpleNamespace(profile_id='default'), close=AsyncMock(),
+                                awaits_profile_start=lambda req, held: None)
+    monkeypatch.setattr(ws_mod, '_authority_connection', lambda *args: authority)
+    monkeypatch.setattr(server, '_skin_home_for', lambda profile: None)
+    return rig
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('method', ['commands.catalog', 'setup.status', 'setup.runtime_check',
+                                    'subagent.list', 'session.info'])
+async def test_desktop_read_bypasses_resume_but_commands_stay_ordered(desktop_rig, method):
+    sock, gates, log = desktop_rig
+    gates['session.resume'] = release = asyncio.Event()
+    task = asyncio.create_task(ws_mod.handle_ws(sock))
+    try:
+        sock.inbound.put_nowait(rpc(1, 'session.resume'))
+        assert await settle(lambda: 'start:1' in log)
+        sock.inbound.put_nowait(rpc(2, 'cli.exec'))
+        sock.inbound.put_nowait(rpc(3, method))
+        assert await settle(lambda: 'done:3' in log, timeout=1)
+        assert 'start:2' not in log
+    finally:
+        release.set()
+        sock.inbound.put_nowait(None)
+        await asyncio.wait_for(task, 10)
+    assert log.index('done:1') < log.index('start:2')
+
+
+@pytest.mark.asyncio
+async def test_catalog_and_roster_do_not_block_resume(desktop_rig):
+    sock, gates, log = desktop_rig
+    gates['commands.catalog'] = gates['subagent.list'] = release = asyncio.Event()
+    task = asyncio.create_task(ws_mod.handle_ws(sock))
+    try:
+        for i, method in enumerate(['commands.catalog', 'subagent.list', 'session.resume']):
+            sock.inbound.put_nowait(rpc(i, method))
+        assert await settle(lambda: 'done:2' in log, timeout=1)
+        assert 'done:0' not in log and 'done:1' not in log
+    finally:
+        release.set()
+        sock.inbound.put_nowait(None)
+        await asyncio.wait_for(task, 10)
