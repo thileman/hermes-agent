@@ -12,6 +12,7 @@ import sys
 from gateway.session_busy_controls import authorize
 from gateway.session_contract import SUBSCRIPTION_REQUIRED
 from persistence.core.errors import AuthorityRefusal
+from persistence.core.interactive_read import interactive_read
 
 
 _SUBAGENT_FIELDS = (
@@ -257,8 +258,13 @@ async def read(connection, ref, params, *, kind):
             # The receipt and lineage reads touch state.db, so they run BEFORE the event lock (no storage
             # I/O under it: persistence.core.io_guard): ``approval.pending`` takes that lock on the loop.
             target = physical_target(authority, ref)
-            lineage = _process_lineage(authority, ref, live) if kind == 'processes' else frozenset()
-            stored = _compression_lineage(getattr(authority, 'persistence', None), target) if kind == 'subagents' else None
+            # Ownership depends on lineage, never on pending token deltas. Keep
+            # write barriers intact for control verbs sharing these helpers.
+            lineage, stored = frozenset(), None
+            if kind == 'processes':
+                lineage = interactive_read(_process_lineage, authority, ref, live)
+            elif kind == 'subagents':
+                stored = interactive_read(_compression_lineage, getattr(authority, 'persistence', None), target)
             return locked_projection(authority, live, ref, partial(_project, authority, ref, params, kind, lineage, stored, target))
 
         return _while_live(authority, live, ref, run)
