@@ -106,7 +106,7 @@ _WS_DISPATCH_QUEUE_MAX = 256
 _WS_CONCURRENT_READ_METHODS = frozenset({"session.context_breakdown", "session.transcript", "session.account_usage"})
 # Authority-only projections. Keep legacy handlers, resume, and general CLI commands serial.
 _WS_DESKTOP_READS = frozenset({"commands.catalog", "setup.status", "setup.runtime_check",
-                               "subagent.list", "session.info"})
+                               "subagent.list", "process.list", "session.info"})
 _WS_CONCURRENT_READ_LIMIT = 2
 # Reads admitted beyond the running ones; one more parks the reader (as the serial lane did).
 _WS_WAITING_READ_LIMIT = 8
