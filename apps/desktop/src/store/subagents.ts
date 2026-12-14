@@ -57,9 +57,12 @@ export const $subagentsBySession = atom<Record<string, SubagentProgress[]>>({})
 // session's current list so late starts/rosters cannot recreate completed work.
 // Clearing the session (or resetting the store) releases this history too.
 const retiredSubagents = new WeakMap<SubagentProgress[], Set<string>>()
+// A cleared and re-created session must not inherit an older request's roster.
+const rosterEpoch = new WeakMap<SubagentProgress[], symbol>()
 
 function setSessionSubagents(sid: string, previous: SubagentProgress[], next: SubagentProgress[]) {
   const retired = retiredSubagents.get(previous) ?? new Set<string>()
+  rosterEpoch.set(next, rosterEpoch.get(previous) ?? Symbol())
 
   for (const item of previous) {
     if (TERMINAL.has(item.status)) {
@@ -77,10 +80,8 @@ function setSessionSubagents(sid: string, previous: SubagentProgress[], next: Su
 const hasSubagentsForSession = (map: Record<string, SubagentProgress[]>, sid: string): boolean =>
   Object.hasOwn(map, sid)
 
-const getSubagentsForSession = (
-  map: Record<string, SubagentProgress[]>,
-  sid: string
-): SubagentProgress[] | undefined => (hasSubagentsForSession(map, sid) ? map[sid] : undefined)
+const getSubagentsForSession = (map: Record<string, SubagentProgress[]>, sid: string): SubagentProgress[] | undefined =>
+  hasSubagentsForSession(map, sid) ? map[sid] : undefined
 
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const str = (v: unknown) => (isStr(v) ? v : '')
@@ -250,12 +251,22 @@ const failedDelegationId = (p: SubagentPayload) => `delegation:${str(p.delegatio
 export function reconcileSubagentSnapshot(
   sid: string,
   children: SubagentPayload[],
-  failedDelegations: SubagentPayload[] = []
+  failedDelegations: SubagentPayload[] = [],
+  read?: { before: SubagentProgress[] | undefined }
 ) {
   const map = $subagentsBySession.get()
-  const previous = getSubagentsForSession(map, sid) ?? []
+  const current = getSubagentsForSession(map, sid)
+  const before = read?.before
+  if (before && before !== current && (!current || rosterEpoch.get(before) !== rosterEpoch.get(current))) {
+    return
+  }
+  const previous = current ?? []
+  // Events replace the one changed object. Preserve it (including starts that
+  // the snapshot missed) without dropping the other workers in a busy session.
+  const baseline = read && before !== current ? new Map(before?.map(row => [row.id, row])) : null
+  const changed = (item: SubagentProgress) => baseline !== null && baseline.get(item.id) !== item
   const ids = new Set(children.map(p => str(p.subagent_id)).filter(Boolean))
-  const next = previous.filter(item => TERMINAL.has(item.status) || ids.has(item.id))
+  const next = previous.filter(item => TERMINAL.has(item.status) || ids.has(item.id) || changed(item))
 
   for (const payload of children) {
     const id = str(payload.subagent_id)
@@ -267,7 +278,7 @@ export function reconcileSubagentSnapshot(
     const index = next.findIndex(item => item.id === id)
     const prev = next[index]
 
-    if (prev && TERMINAL.has(prev.status)) {
+    if (prev ? TERMINAL.has(prev.status) || changed(prev) : baseline?.has(id)) {
       continue
     }
 
