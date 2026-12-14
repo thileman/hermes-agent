@@ -559,6 +559,7 @@ export function toRuntimeMessage(message: ChatMessage): ThreadMessage {
       steps: [],
       custom: {
         ...footerGates(message),
+        ...(message.afterAutomation ? { afterAutomation: true } : {}),
         ...stoppedMark(message),
         ...timelineMeta,
         ...(message.completedAt !== undefined ? { timelineCompletedAt: message.completedAt } : {}),

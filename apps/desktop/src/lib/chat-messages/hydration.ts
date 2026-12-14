@@ -251,6 +251,7 @@ function transcriptContent(
 const NOTICE_DISPLAY_KINDS = [
   'model_switch',
   'async_delegation_complete',
+  'internal_notification',
   'process_complete',
   'auto_continue',
   'personality_switch',
@@ -944,6 +945,9 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
         foldedId ?? storedRendererId(message, displayRole) ?? `${message.timestamp || Date.now()}-${index}-${displayRole}`,
       role: displayRole,
       parts,
+      ...(['async_delegation_complete', 'internal_notification', 'process_complete'].includes(message.display_kind ?? '')
+        ? { automationNotice: true }
+        : {}),
       ...(message.role === 'assistant' && durableComplete !== undefined ? { durableComplete } : {}),
       ...(message.display_kind === 'async_delegation_complete' || message.display_kind === 'process_complete'
         ? { asyncResult: asyncResultBody(displayContentForMessage(message.role, message.content || content)) }
