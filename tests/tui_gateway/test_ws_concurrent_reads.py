@@ -190,7 +190,7 @@ def desktop_rig(rig, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('method', ['commands.catalog', 'setup.status', 'setup.runtime_check',
-                                    'subagent.list', 'session.info'])
+                                    'subagent.list', 'session.info', 'process.list'])
 async def test_desktop_read_bypasses_resume_but_commands_stay_ordered(desktop_rig, method):
     sock, gates, log = desktop_rig
     gates['session.resume'] = release = asyncio.Event()
@@ -210,12 +210,13 @@ async def test_desktop_read_bypasses_resume_but_commands_stay_ordered(desktop_ri
 
 
 @pytest.mark.asyncio
-async def test_catalog_and_roster_do_not_block_resume(desktop_rig):
+@pytest.mark.parametrize('poll', ['subagent.list', 'process.list'])
+async def test_catalog_and_roster_do_not_block_resume(desktop_rig, poll):
     sock, gates, log = desktop_rig
-    gates['commands.catalog'] = gates['subagent.list'] = release = asyncio.Event()
+    gates['commands.catalog'] = gates[poll] = release = asyncio.Event()
     task = asyncio.create_task(ws_mod.handle_ws(sock))
     try:
-        for i, method in enumerate(['commands.catalog', 'subagent.list', 'session.resume']):
+        for i, method in enumerate(['commands.catalog', poll, 'session.resume']):
             sock.inbound.put_nowait(rpc(i, method))
         assert await settle(lambda: 'done:2' in log, timeout=1)
         assert 'done:0' not in log and 'done:1' not in log
