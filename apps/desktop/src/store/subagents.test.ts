@@ -42,6 +42,26 @@ describe('subagent store', () => {
     expect(listFor('s')).toEqual([])
   })
 
+  it('counts continued runs after pruning and rejects late results from previous attempts', () => {
+    const first = { subagent_id: 'worker', delegation_id: 'old', status: 'running' }
+    const second = { ...first, delegation_id: 'next' }
+    upsertSubagent('s', first, true, 'subagent.start')
+    upsertSubagent('s', { ...first, status: 'failed', summary: 'error' }, false, 'subagent.complete')
+    upsertSubagent('s', second, true, 'subagent.start')
+    expect(listFor('s')[0]).toMatchObject({ delegationId: 'next', status: 'running', stream: [] })
+    expect(listFor('s')[0]?.summary).toBeUndefined()
+    upsertSubagent('s', { ...first, status: 'completed' }, false, 'subagent.complete')
+    reconcileSubagentSnapshot('s', [first])
+    expect(listFor('s')[0]?.delegationId).toBe('next')
+    upsertSubagent('s', { ...second, status: 'completed' }, false, 'subagent.complete')
+    pruneFinishedSessionSubagents('s')
+    upsertSubagent('s', first, true, 'subagent.start')
+    reconcileSubagentSnapshot('s', [second])
+    expect(listFor('s')).toEqual([])
+    reconcileSubagentSnapshot('s', [{ ...second, delegation_id: 'third' }])
+    expect(activeSubagentCount(listFor('s'))).toBe(1)
+  })
+
   it('upserts subagent progress and keeps terminal status stable', () => {
     upsertSubagent('s1', { goal: 'scan files', status: 'running', subagent_id: 'a1', task_index: 0 })
     upsertSubagent('s1', { goal: 'scan files', status: 'completed', subagent_id: 'a1', summary: 'done', task_index: 0 })
