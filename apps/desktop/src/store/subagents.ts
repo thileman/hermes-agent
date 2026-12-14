@@ -56,17 +56,30 @@ export const $subagentsBySession = atom<Record<string, SubagentProgress[]>>({})
 // A turn prunes display rows, not child identities. Keep retired IDs with the
 // session's current list so late starts/rosters cannot recreate completed work.
 // Clearing the session (or resetting the store) releases this history too.
-const retiredSubagents = new WeakMap<SubagentProgress[], Set<string>>()
+// A continuation reuses its child ID but gets a new delegation. Tombstone
+// attempts, not the worker for life. Untagged late frames stay blocked.
+const retiredSubagents = new WeakMap<SubagentProgress[], Map<string, Set<string>>>()
+
+function isRetired(list: SubagentProgress[], id: string, run: string) {
+  const runs = retiredSubagents.get(list)?.get(id)
+  return runs !== undefined && (!run || runs.has(run))
+}
 // A cleared and re-created session must not inherit an older request's roster.
 const rosterEpoch = new WeakMap<SubagentProgress[], symbol>()
 
 function setSessionSubagents(sid: string, previous: SubagentProgress[], next: SubagentProgress[]) {
-  const retired = retiredSubagents.get(previous) ?? new Set<string>()
+  const retired = retiredSubagents.get(previous) ?? new Map<string, Set<string>>()
   rosterEpoch.set(next, rosterEpoch.get(previous) ?? Symbol())
 
+  const nextRuns = new Map(next.map(row => [row.id, row.delegationId]))
   for (const item of previous) {
-    if (TERMINAL.has(item.status)) {
-      retired.add(item.id)
+    if (
+      TERMINAL.has(item.status) ||
+      (item.delegationId && nextRuns.has(item.id) && nextRuns.get(item.id) !== item.delegationId)
+    ) {
+      const runs = retired.get(item.id) ?? new Set<string>()
+      runs.add(item.delegationId ?? '')
+      retired.set(item.id, runs)
     }
   }
 
@@ -271,14 +284,19 @@ export function reconcileSubagentSnapshot(
   for (const payload of children) {
     const id = str(payload.subagent_id)
 
-    if (!id || retiredSubagents.get(previous)?.has(id)) {
+    const run = str(payload.delegation_id)
+    if (!id || isRetired(previous, id, run)) {
       continue
     }
 
     const index = next.findIndex(item => item.id === id)
-    const prev = next[index]
-
-    if (prev ? TERMINAL.has(prev.status) || changed(prev) : baseline?.has(id)) {
+    const old = next[index]
+    if (old ? changed(old) : baseline?.has(id)) {
+      continue
+    }
+    const freshRun = old && run && run !== old.delegationId && (old.delegationId || TERMINAL.has(old.status))
+    const prev = freshRun ? undefined : old
+    if (prev && TERMINAL.has(prev.status)) {
       continue
     }
 
@@ -295,7 +313,7 @@ export function reconcileSubagentSnapshot(
     if (index < 0) {
       next.push(projected)
     } else {
-      next[index] = JSON.stringify(prev) === JSON.stringify(projected) ? prev : projected
+      next[index] = prev && JSON.stringify(prev) === JSON.stringify(projected) ? prev : projected
     }
   }
 
@@ -392,12 +410,17 @@ export function upsertSubagent(sid: string, payload: SubagentPayload, createIfMi
   const id = idOf(payload)
   const idx = list.findIndex(item => item.id === id)
 
-  if (retiredSubagents.get(list)?.has(id) || (idx < 0 && !createIfMissing)) {
+  const run = str(payload.delegation_id)
+  if (isRetired(list, id, run) || (idx < 0 && !createIfMissing)) {
     return
   }
 
-  const prev = idx >= 0 ? list[idx] : undefined
-
+  const old = idx >= 0 ? list[idx] : undefined
+  const freshRun = old && run && run !== old.delegationId && (old.delegationId || TERMINAL.has(old.status))
+  if (freshRun && eventType !== 'subagent.start' && eventType !== 'subagent.spawn_requested') {
+    return
+  }
+  const prev = freshRun ? undefined : old
   if (prev && TERMINAL.has(prev.status)) {
     return
   }
